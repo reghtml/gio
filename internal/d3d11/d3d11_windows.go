@@ -634,6 +634,7 @@ var (
 const (
 	SDK_VERSION          = 7
 	DRIVER_TYPE_HARDWARE = 1
+	DRIVER_TYPE_WARP     = 5
 
 	DXGI_FORMAT_UNKNOWN             = 0
 	DXGI_FORMAT_R16_FLOAT           = 54
@@ -740,6 +741,9 @@ const (
 )
 
 func CreateDevice(driverType uint32, flags uint32) (*Device, *DeviceContext, uint32, error) {
+	if err := _D3D11CreateDevice.Find(); err != nil {
+		return nil, nil, 0, fmt.Errorf("D3D11CreateDevice unavailable: %w", err)
+	}
 	var (
 		dev     *Device
 		ctx     *DeviceContext

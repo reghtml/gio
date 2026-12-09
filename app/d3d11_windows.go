@@ -4,6 +4,7 @@ package app
 
 import (
 	"fmt"
+	"log"
 	"unsafe"
 
 	"gioui.org/gpu"
@@ -26,27 +27,38 @@ func init() {
 	drivers = append(drivers, gpuAPI{
 		priority: 1,
 		initializer: func(w *window) (context, error) {
-			hwnd, _, _ := w.HWND()
-			var flags uint32
-			if debugDirectX {
-				flags |= d3d11.CREATE_DEVICE_DEBUG
+			ctx, hardwareErr := newD3D11Context(w, d3d11.DRIVER_TYPE_HARDWARE)
+			if hardwareErr == nil {
+				return ctx, nil
 			}
-			dev, ctx, _, err := d3d11.CreateDevice(
-				d3d11.DRIVER_TYPE_HARDWARE,
-				flags,
-			)
-			if err != nil {
-				return nil, fmt.Errorf("NewContext: %v", err)
+			log.Printf("Direct3D hardware initialization failed: %v; trying WARP software rendering", hardwareErr)
+			ctx, warpErr := newD3D11Context(w, d3d11.DRIVER_TYPE_WARP)
+			if warpErr != nil {
+				return nil, fmt.Errorf("Direct3D hardware: %v; WARP: %v", hardwareErr, warpErr)
 			}
-			swchain, err := d3d11.CreateSwapChain(dev, hwnd)
-			if err != nil {
-				d3d11.IUnknownRelease(unsafe.Pointer(ctx), ctx.Vtbl.Release)
-				d3d11.IUnknownRelease(unsafe.Pointer(dev), dev.Vtbl.Release)
-				return nil, err
-			}
-			return &d3d11Context{win: w, dev: dev, ctx: ctx, swchain: swchain}, nil
+			log.Print("Direct3D WARP software rendering enabled")
+			return ctx, nil
 		},
 	})
+}
+
+func newD3D11Context(w *window, driverType uint32) (context, error) {
+	hwnd, _, _ := w.HWND()
+	var flags uint32
+	if debugDirectX {
+		flags |= d3d11.CREATE_DEVICE_DEBUG
+	}
+	dev, ctx, _, err := d3d11.CreateDevice(driverType, flags)
+	if err != nil {
+		return nil, fmt.Errorf("create device: %w", err)
+	}
+	swchain, err := d3d11.CreateSwapChain(dev, hwnd)
+	if err != nil {
+		d3d11.IUnknownRelease(unsafe.Pointer(ctx), ctx.Vtbl.Release)
+		d3d11.IUnknownRelease(unsafe.Pointer(dev), dev.Vtbl.Release)
+		return nil, fmt.Errorf("create swap chain: %w", err)
+	}
+	return &d3d11Context{win: w, dev: dev, ctx: ctx, swchain: swchain}, nil
 }
 
 func (c *d3d11Context) API() gpu.API {

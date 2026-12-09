@@ -36,10 +36,13 @@ type Win32ViewEvent struct {
 }
 
 type window struct {
-	hwnd        syscall.Handle
-	hdc         syscall.Handle
-	w           *callbacks
-	pointerBtns pointer.Buttons
+	hwnd              syscall.Handle
+	hdc               syscall.Handle
+	w                 *callbacks
+	pointerBtns       pointer.Buttons
+	initialPositioned bool
+	firstFramePending bool
+	legacyCustomFrame bool
 
 	// cursorIn tracks whether the cursor was inside the window according
 	// to the most recent WM_SETCURSOR.
@@ -155,6 +158,18 @@ func initResources() error {
 
 const dwExStyle = windows.WS_EX_APPWINDOW | windows.WS_EX_WINDOWEDGE
 
+const wsExLayered = 0x00080000
+const lwaAlpha = 0x00000002
+const gwlExStyle = ^(uintptr(20) - 1) // -20
+
+const (
+	wmNCPaint          = 0x0085
+	wmNCUAHDrawCaption = 0x00AE
+	wmNCUAHDrawFrame   = 0x00AF
+)
+
+var setLayeredWindowAttributes = syscall.NewLazySystemDLL("user32.dll").NewProc("SetLayeredWindowAttributes")
+
 func (w *window) init() error {
 	var resErr error
 	resources.once.Do(func() {
@@ -164,9 +179,18 @@ func (w *window) init() error {
 		return resErr
 	}
 	const dwStyle = windows.WS_OVERLAPPEDWINDOW
+	// Layered-window GPU presentation is not reliable on all Windows 7
+	// installations. Keep the original window style there for compatibility.
+	version := syscall.RtlGetVersion()
+	useLayered := version.MajorVersion > 6 || (version.MajorVersion == 6 && version.MinorVersion >= 2)
+	w.legacyCustomFrame = version.MajorVersion == 6 && version.MinorVersion <= 1
+	exStyle := uint32(dwExStyle)
+	if useLayered {
+		exStyle |= wsExLayered
+	}
 
 	hwnd, err := windows.CreateWindowEx(
-		dwExStyle,
+		exStyle,
 		resources.class,
 		"",
 		dwStyle|windows.WS_CLIPSIBLINGS|windows.WS_CLIPCHILDREN,
@@ -185,7 +209,30 @@ func (w *window) init() error {
 		return err
 	}
 	w.hwnd = hwnd
+	// Keep the native window invisible while the app initializes and draws its
+	// first frame. Unlike hiding the HWND, zero opacity still allows rendering.
+	if useLayered {
+		if ok, _, _ := setLayeredWindowAttributes.Call(uintptr(hwnd), 0, 0, lwaAlpha); ok != 0 {
+			w.firstFramePending = true
+		} else {
+			style := windows.GetWindowLong(hwnd, gwlExStyle)
+			windows.SetWindowLong(hwnd, gwlExStyle, style&^wsExLayered)
+		}
+	}
 	return nil
+}
+
+// revealAfterFirstFrame is called on the window thread after a successful GPU
+// present, so the window never displays an unpainted initial frame.
+func (w *window) revealAfterFirstFrame() {
+	if !w.firstFramePending {
+		return
+	}
+	if ok, _, _ := setLayeredWindowAttributes.Call(uintptr(w.hwnd), 0, 255, lwaAlpha); ok == 0 {
+		style := windows.GetWindowLong(w.hwnd, gwlExStyle)
+		windows.SetWindowLong(w.hwnd, gwlExStyle, style&^wsExLayered)
+	}
+	w.firstFramePending = false
 }
 
 // update() handles changes done by the user, and updates the configuration.
@@ -273,6 +320,18 @@ func windowProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr
 	case windows.WM_KILLFOCUS:
 		w.config.Focused = false
 		w.ProcessEvent(ConfigEvent{Config: w.config})
+	case windows.WM_NCACTIVATE:
+		if w.legacyCustomFrame && !w.config.Decorated && w.config.Mode != Minimized {
+			// Keep native activation handling, but do not repaint the system
+			// title bar over the custom frame (WM_NCACTIVATE lParam = -1).
+			return windows.DefWindowProc(hwnd, msg, wParam, ^uintptr(0))
+		}
+	case wmNCPaint, wmNCUAHDrawCaption, wmNCUAHDrawFrame:
+		if w.legacyCustomFrame && !w.config.Decorated && w.config.Mode != Minimized {
+			// Classic Win7 themes can request native caption/frame painting
+			// even though WM_NCCALCSIZE gives that space to our client UI.
+			return 0
+		}
 	case windows.WM_NCHITTEST:
 		if w.config.Decorated {
 			// Let the system handle it.
@@ -741,6 +800,22 @@ func (w *window) Configure(options []Option) {
 		if !w.config.Decorated {
 			// Enable drop shadows when we draw decorations.
 			windows.DwmExtendFrameIntoClientArea(w.hwnd, windows.Margins{-1, -1, -1, -1})
+		}
+		// Place the initial window before ShowWindow so it never appears at
+		// the system's default position before moving to the center.
+		if !w.initialPositioned {
+			work := windows.GetMonitorInfo(w.hwnd).WorkArea
+			if work.Right > work.Left && work.Bottom > work.Top {
+				x = work.Left + (work.Right-work.Left-width)/2
+				y = work.Top + (work.Bottom-work.Top-height)/2
+				if x < work.Left {
+					x = work.Left
+				}
+				if y < work.Top {
+					y = work.Top
+				}
+			}
+			w.initialPositioned = true
 		}
 
 	case Fullscreen:

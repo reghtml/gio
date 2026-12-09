@@ -195,6 +195,11 @@ func (w *Window) validateAndProcess(size image.Point, sync bool, frame *op.Ops, 
 		if w.gpu != nil {
 			err = w.ctx.Present()
 			w.ctx.Unlock()
+			if err == nil {
+				if d, ok := w.driver.(interface{ revealAfterFirstFrame() }); ok {
+					d.revealAfterFirstFrame()
+				}
+			}
 		}
 		return err
 	}

@@ -253,6 +253,11 @@ func (w *Window) updateState() {
 	if mime, txt, ok := q.WriteClipboard(); ok {
 		w.driver.WriteClipboard(mime, txt)
 	}
+	if menu, ok := q.EditorMenu(); ok {
+		if d, ok := w.driver.(interface{ showEditorMenu(input.EditorMenuCmd) }); ok {
+			d.showEditorMenu(menu)
+		}
+	}
 	if q.ClipboardRequested() {
 		w.driver.ReadClipboard()
 	}

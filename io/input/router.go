@@ -40,7 +40,8 @@ type Router struct {
 		processedFilter keyFilter
 		scratchFilter   keyFilter
 	}
-	cqueue clipboardQueue
+	cqueue     clipboardQueue
+	editorMenu EditorMenuCmd
 	// states is the list of pending state changes resulting from
 	// incoming events. The first element, if present, contains the state
 	// and events for the current frame.
@@ -537,6 +538,8 @@ func (q *Router) executeCommand(c Command) stateChange {
 		state.keyState = q.key.queue.setSnippet(state.keyState, req)
 	case transfer.OfferCmd:
 		state.pointerState, evts = q.pointer.queue.offerData(q.handlers, state.pointerState, req)
+	case EditorMenuCmd:
+		q.editorMenu = req
 	case clipboard.WriteCmd:
 		q.cqueue.ProcessWriteClipboard(req)
 	case clipboard.ReadCmd:
@@ -709,6 +712,22 @@ func (q *Router) TextInputState() TextInputState {
 // TextInputHint returns the input mode from the most recent key.InputOp.
 func (q *Router) TextInputHint() (key.InputHint, bool) {
 	return q.key.queue.InputHint(q.handlers, q.state().keyState)
+}
+
+// EditorMenuCmd 请求系统显示当前编辑器的菜单，不传递文本内容。
+type EditorMenuCmd struct {
+	Tag                                                   event.Tag
+	ReadOnly, Masked, Selected, HasText, CanUndo, CanRedo bool
+}
+
+// ImplementsCommand 将菜单请求标记为输入命令。
+func (EditorMenuCmd) ImplementsCommand() {}
+
+// EditorMenu 只返回一次仍属于当前焦点的菜单请求。
+func (q *Router) EditorMenu() (EditorMenuCmd, bool) {
+	m := q.editorMenu
+	q.editorMenu = EditorMenuCmd{}
+	return m, m.Tag != nil && q.lastState().keyState.focus == m.Tag
 }
 
 // WriteClipboard returns the most recent content to be copied

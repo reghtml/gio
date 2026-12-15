@@ -7,6 +7,7 @@ import (
 	"image"
 	"io"
 	"math"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -17,6 +18,7 @@ import (
 	"gioui.org/gesture"
 	"gioui.org/io/clipboard"
 	"gioui.org/io/event"
+	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
@@ -79,6 +81,7 @@ type Editor struct {
 		scratch []byte
 	}
 
+	menuPressed bool
 	dragging    bool
 	dragger     gesture.Drag
 	scroller    gesture.Scroll
@@ -218,6 +221,9 @@ func (e *Editor) processEvents(gtx layout.Context) (ev EditorEvent, ok bool) {
 }
 
 func (e *Editor) processPointer(gtx layout.Context) (EditorEvent, bool) {
+	if runtime.GOOS == "windows" {
+		e.updateEditorMenu(gtx)
+	}
 	sbounds := e.text.ScrollBounds()
 	var smin, smax int
 	var axis gesture.Axis
@@ -339,6 +345,39 @@ func (e *Editor) processPointerEvent(gtx layout.Context, ev event.Event) (Editor
 		}
 	}
 	return nil, false
+}
+
+// updateEditorMenu 在右键松开时请求菜单，保留已有选区，否则移动到点击处。
+func (e *Editor) updateEditorMenu(gtx layout.Context) {
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: e, Kinds: pointer.Press | pointer.Release | pointer.Cancel})
+		if !ok {
+			return
+		}
+		p := ev.(pointer.Event)
+		switch p.Kind {
+		case pointer.Cancel:
+			e.menuPressed = false
+		case pointer.Press:
+			e.menuPressed = p.Source == pointer.Mouse && p.Buttons == pointer.ButtonSecondary
+		case pointer.Release:
+			if !e.menuPressed || p.Source != pointer.Mouse {
+				continue
+			}
+			e.menuPressed = false
+			pos := image.Pt(int(math.Floor(float64(p.Position.X))), int(math.Floor(float64(p.Position.Y))))
+			if p.Buttons != 0 || !pos.In(image.Rectangle{Max: e.text.Dimensions().Size}) {
+				continue
+			}
+			if e.SelectionLen() == 0 {
+				e.text.MoveCoord(pos)
+				e.text.ClearSelection()
+				e.scrollCaret = true
+			}
+			gtx.Execute(key.FocusCmd{Tag: e})
+			gtx.Execute(input.EditorMenuCmd{Tag: e, ReadOnly: e.ReadOnly, Masked: e.Mask != 0, Selected: e.SelectionLen() > 0, HasText: e.Len() > 0, CanUndo: e.nextHistoryIdx > 0, CanRedo: e.nextHistoryIdx < len(e.history)})
+		}
+	}
 }
 
 func condFilter(pred bool, f key.Filter) event.Filter {

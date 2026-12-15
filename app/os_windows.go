@@ -25,6 +25,7 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
+	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/io/system"
@@ -40,6 +41,7 @@ type window struct {
 	hdc               syscall.Handle
 	w                 *callbacks
 	pointerBtns       pointer.Buttons
+	editorMenu        input.EditorMenuCmd
 	initialPositioned bool
 	firstFramePending bool
 	legacyCustomFrame bool
@@ -62,7 +64,10 @@ type window struct {
 	invMu sync.Mutex
 }
 
-const _WM_WAKEUP = windows.WM_USER + iota
+const (
+	_WM_WAKEUP = windows.WM_USER + iota
+	_WM_EDITOR_MENU
+)
 
 type gpuAPI struct {
 	priority    int
@@ -432,6 +437,9 @@ func windowProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr
 			windows.SetCursor(w.cursor)
 			return windows.TRUE
 		}
+	case _WM_EDITOR_MENU:
+		w.openEditorMenu()
+		return 0
 	case _WM_WAKEUP:
 		w.loop.Wakeup()
 		w.loop.FlushEvents()

@@ -266,6 +266,11 @@ func windowProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr
 	w := win.(*window)
 
 	switch msg {
+	case wmPaste:
+		if w.config.Focused {
+			w.ProcessEvent(pasteShortcut())
+		}
+		return 0
 	case windows.WM_UNICHAR:
 		if wParam == windows.UNICODE_NOCHAR {
 			// Tell the system that we accept WM_UNICHAR messages.
@@ -285,10 +290,15 @@ func windowProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr
 		// Avoid flickering between GPU content and background color.
 		return windows.TRUE
 	case windows.WM_KEYDOWN, windows.WM_KEYUP, windows.WM_SYSKEYDOWN, windows.WM_SYSKEYUP:
+		mods := getModifiers()
+		if msg == windows.WM_KEYDOWN && wParam == vkInsert && mods == key.ModShift && w.config.Focused {
+			w.ProcessEvent(pasteShortcut())
+			return 0
+		}
 		if n, ok := convertKeyCode(wParam); ok {
 			e := key.Event{
 				Name:      n,
-				Modifiers: getModifiers(),
+				Modifiers: mods,
 				State:     key.Press,
 			}
 			if msg == windows.WM_KEYUP || msg == windows.WM_SYSKEYUP {
@@ -502,18 +512,39 @@ func windowProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr
 	return windows.DefWindowProc(hwnd, msg, wParam, lParam)
 }
 
+const (
+	wmPaste  = 0x0302
+	vkInsert = 0x2D
+)
+
+// pasteShortcut 复用焦点编辑器的快捷键路径，保留选区和只读保护。
+func pasteShortcut() key.Event {
+	return key.Event{Name: "V", Modifiers: key.ModShortcut, State: key.Press}
+}
+
+// openForPaste 短暂重试被输入法占用的剪贴板。
+func openForPaste(open func() error) error {
+	err := open()
+	for i := 0; err != nil && i < 3; i++ {
+		time.Sleep(3 * time.Millisecond)
+		err = open()
+	}
+	return err
+}
+
+// getModifiers 通过 GetKeyState 的符号位判断修饰键是否按下。
 func getModifiers() key.Modifiers {
 	var kmods key.Modifiers
-	if windows.GetKeyState(windows.VK_LWIN)&0x1000 != 0 || windows.GetKeyState(windows.VK_RWIN)&0x1000 != 0 {
+	if windows.GetKeyState(windows.VK_LWIN) < 0 || windows.GetKeyState(windows.VK_RWIN) < 0 {
 		kmods |= key.ModSuper
 	}
-	if windows.GetKeyState(windows.VK_MENU)&0x1000 != 0 {
+	if windows.GetKeyState(windows.VK_MENU) < 0 {
 		kmods |= key.ModAlt
 	}
-	if windows.GetKeyState(windows.VK_CONTROL)&0x1000 != 0 {
+	if windows.GetKeyState(windows.VK_CONTROL) < 0 {
 		kmods |= key.ModCtrl
 	}
-	if windows.GetKeyState(windows.VK_SHIFT)&0x1000 != 0 {
+	if windows.GetKeyState(windows.VK_SHIFT) < 0 {
 		kmods |= key.ModShift
 	}
 	return kmods
@@ -738,7 +769,8 @@ func (w *window) ReadClipboard() {
 }
 
 func (w *window) readClipboard() error {
-	if err := windows.OpenClipboard(w.hwnd); err != nil {
+	// 输入法可能在发送粘贴命令后才释放剪贴板，限制等待时间以免阻塞窗口。
+	if err := openForPaste(func() error { return windows.OpenClipboard(w.hwnd) }); err != nil {
 		return err
 	}
 	defer windows.CloseClipboard()

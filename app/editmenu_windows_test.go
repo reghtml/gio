@@ -4,6 +4,7 @@
 package app
 
 import (
+	"errors"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"testing"
@@ -35,6 +36,26 @@ func TestEditorActions(t *testing.T) {
 		}
 		if got != tc.want {
 			t.Fatalf("%+v: got %s want %s", tc.m, got, tc.want)
+		}
+	}
+}
+
+// TestWindowsPaste 验证系统粘贴命令及剪贴板短时占用时的重试上限。
+func TestWindowsPaste(t *testing.T) {
+	if k := pasteShortcut(); k.Name != "V" || k.State != key.Press || k.Modifiers != key.ModShortcut {
+		t.Fatal(k)
+	}
+	for _, busy := range []int{0, 2, 9} {
+		calls := 0
+		err := openForPaste(func() error {
+			calls++
+			if calls <= busy {
+				return errors.New("busy")
+			}
+			return nil
+		})
+		if calls > 4 || (err == nil) != (busy < 4) {
+			t.Fatal(busy, calls, err)
 		}
 	}
 }

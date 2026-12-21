@@ -65,6 +65,7 @@ package op
 import (
 	"encoding/binary"
 	"image"
+	"image/color"
 	"math"
 	"time"
 
@@ -93,6 +94,19 @@ type CallOp struct {
 	ops   *ops.Ops
 	start ops.PC
 	end   ops.PC
+}
+
+// SolidColor 仅读取恰好包含一个纯色命令的材质。
+func (c CallOp) SolidColor() (color.NRGBA, bool) {
+	if c.ops != nil && c.start.Add(ops.TypeColor) == c.end {
+		var r ops.Reader
+		r.ResetAt(c.ops, c.start)
+		if cmd, ok := r.Decode(); ok && len(cmd.Data) == ops.TypeColorLen && cmd.Data[0] == byte(ops.TypeColor) {
+			d := cmd.Data
+			return color.NRGBA{R: d[1], G: d[2], B: d[3], A: d[4]}, true
+		}
+	}
+	return color.NRGBA{}, false
 }
 
 // InvalidateCmd requests a redraw at the given time. Use

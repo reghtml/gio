@@ -4,6 +4,7 @@ package widget
 
 import (
 	"image"
+	"image/color"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -21,6 +22,8 @@ import (
 // Label is a widget for laying out and drawing text. Labels are always
 // non-interactive text. They cannot be selected or copied.
 type Label struct {
+	// TextBackground 指定文字下方已绘制的纯色背景，零值保留透明度。
+	TextBackground color.NRGBA
 	// Alignment specifies the text alignment.
 	Alignment text.Alignment
 	// MaxLines limits the number of lines. Zero means no limit.
@@ -72,9 +75,10 @@ func (l Label) LayoutDetailed(gtx layout.Context, lt *text.Shaper, font font.Fon
 	m := op.Record(gtx.Ops)
 	viewport := image.Rectangle{Max: cs.Max}
 	it := textIterator{
-		viewport: viewport,
-		maxLines: l.MaxLines,
-		material: textMaterial,
+		background: l.TextBackground,
+		viewport:   viewport,
+		maxLines:   l.MaxLines,
+		material:   textMaterial,
 	}
 	semantic.LabelOp(txt).Add(gtx.Ops)
 	var glyphs [32]text.Glyph
@@ -99,6 +103,7 @@ func (l Label) LayoutDetailed(gtx layout.Context, lt *text.Shaper, font font.Fon
 
 // textIterator computes the bounding box of and paints text.
 type textIterator struct {
+	background color.NRGBA
 	// viewport is the rectangle of document coordinates that the iterator is
 	// trying to fill with text.
 	viewport image.Rectangle
@@ -210,6 +215,9 @@ func (it *textIterator) paintGlyph(gtx layout.Context, shaper *text.Shaper, glyp
 		line = append(line, glyph)
 	}
 	if glyph.Flags&text.FlagLineBreak != 0 || cap(line)-len(line) == 0 || !visibleOrBefore {
+		if shaper.PaintNative(gtx.Ops, line, it.lineOff, it.material, it.background) {
+			return line[:0], visibleOrBefore
+		}
 		t := op.Affine(f32.Affine2D{}.Offset(it.lineOff)).Push(gtx.Ops)
 		path := shaper.Shape(line)
 		outline := clip.Outline{Path: path}.Op().Push(gtx.Ops)

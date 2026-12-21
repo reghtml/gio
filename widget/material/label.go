@@ -19,6 +19,8 @@ import (
 // label will be laid out as interactive (able to be selected and copied). Otherwise,
 // the label will be non-interactive.
 type LabelStyle struct {
+	// TextBackground 指定文字下方已绘制的纯色背景，零值保留透明度。
+	TextBackground color.NRGBA
 	// Face defines the text style.
 	Font font.Font
 	// Color is the text color.
@@ -143,6 +145,7 @@ func (l LabelStyle) Layout(gtx layout.Context) layout.Dimensions {
 		return l.State.Layout(gtx, l.Shaper, l.Font, l.TextSize, textColor, selectColor)
 	}
 	tl := widget.Label{
+		TextBackground:  l.TextBackground,
 		Alignment:       l.Alignment,
 		MaxLines:        l.MaxLines,
 		Truncator:       l.Truncator,

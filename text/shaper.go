@@ -201,6 +201,7 @@ type GlyphID uint64
 
 // Shaper converts strings of text into glyphs that can be displayed.
 type Shaper struct {
+	native nativeText
 	config struct {
 		disableSystemFonts bool
 		collection         []FontFace

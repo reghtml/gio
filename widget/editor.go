@@ -209,10 +209,7 @@ func (e *Editor) processEvents(gtx layout.Context) (ev EditorEvent, ok bool) {
 		}
 	}()
 
-	ev, ok = e.processPointer(gtx)
-	if ok {
-		return ev, ok
-	}
+	e.processPointer(gtx)
 	ev, ok = e.processKey(gtx)
 	if ok {
 		return ev, ok
@@ -220,7 +217,8 @@ func (e *Editor) processEvents(gtx layout.Context) (ev EditorEvent, ok bool) {
 	return nil, false
 }
 
-func (e *Editor) processPointer(gtx layout.Context) (EditorEvent, bool) {
+// 先让点击和拖动手势都接收按下事件，再切换输入焦点。
+func (e *Editor) processPointer(gtx layout.Context) {
 	if runtime.GOOS == "windows" {
 		e.updateEditorMenu(gtx)
 	}
@@ -255,14 +253,14 @@ func (e *Editor) processPointer(gtx layout.Context) (EditorEvent, bool) {
 		e.text.ScrollRel(0, sdist)
 		soff = e.text.ScrollOff().Y
 	}
+	focus := false
 	for {
 		evt, ok := e.clicker.Update(gtx.Source)
 		if !ok {
 			break
 		}
-		ev, ok := e.processPointerEvent(gtx, evt)
-		if ok {
-			return ev, ok
+		if e.processPointerEvent(gtx, evt) {
+			focus = true
 		}
 	}
 	for {
@@ -270,19 +268,20 @@ func (e *Editor) processPointer(gtx layout.Context) (EditorEvent, bool) {
 		if !ok {
 			break
 		}
-		ev, ok := e.processPointerEvent(gtx, evt)
-		if ok {
-			return ev, ok
-		}
+		e.processPointerEvent(gtx, evt)
 	}
 
 	if (sdist > 0 && soff >= smax) || (sdist < 0 && soff <= smin) {
 		e.scroller.Stop()
 	}
-	return nil, false
+	// 原焦点控件已处理完事件时，FocusCmd 会暂停本帧余下的事件分发。
+	if focus {
+		gtx.Execute(key.FocusCmd{Tag: e})
+	}
 }
 
-func (e *Editor) processPointerEvent(gtx layout.Context, ev event.Event) (EditorEvent, bool) {
+// 更新指针选区并返回是否需要请求焦点。
+func (e *Editor) processPointerEvent(gtx layout.Context, ev event.Event) (focus bool) {
 	switch evt := ev.(type) {
 	case gesture.ClickEvent:
 		switch {
@@ -294,7 +293,7 @@ func (e *Editor) processPointerEvent(gtx layout.Context, ev event.Event) (Editor
 				X: int(math.Round(float64(evt.Position.X))),
 				Y: int(math.Round(float64(evt.Position.Y))),
 			})
-			gtx.Execute(key.FocusCmd{Tag: e})
+			focus = true
 			if e.scroller.State() != gesture.StateFlinging {
 				e.scrollCaret = true
 			}
@@ -344,7 +343,7 @@ func (e *Editor) processPointerEvent(gtx layout.Context, ev event.Event) (Editor
 			}
 		}
 	}
-	return nil, false
+	return focus
 }
 
 // updateEditorMenu 在右键松开时请求菜单，保留已有选区，否则移动到点击处。
